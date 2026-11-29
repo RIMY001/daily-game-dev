@@ -325,4 +325,7 @@ This is a growing project,include my learning track.
 - **完成**：1.算法题：排序链表；2.T_BallomTarget练习：完善武器射击逻辑；3.计算机网络课程：网络层50%
 
 ### 2026-11-28
-- **完成**：1.T_BallomTarget练习：完成武器射击效果；制作后坐力与射击靶；
+- **完成**：1.T_BallomTarget练习：完成武器射击效果；制作后坐力与射击靶；完善小球运动逻辑
+
+### 2026-11-29
+- **完成**：1.T_BallomTarget练习：完成小球生成器与场景布置；得分UI与倒计时
