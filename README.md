@@ -329,3 +329,6 @@ This is a growing project,include my learning track.
 
 ### 2026-11-29
 - **完成**：1.T_BallomTarget练习：完成小球生成器与场景布置；得分UI与倒计时
+
+### 2026-12-02
+- **完成**：1.T_BallomTarget练习：制作游戏结束规则
