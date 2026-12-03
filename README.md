@@ -334,4 +334,4 @@ This is a growing project,include my learning track.
 - **完成**：1.T_BallomTarget练习：制作游戏结束规则；2.计算机网络课程：网络层
 
 ### 2026-12-03
-- **完成**：1.开始跟练3D平台跳跃游戏T_AdventureBoy，完成：角色搭建、敌人AI移动、跳跃击败敌人逻辑；2.算法题：二叉搜索树中第K小的元素；
+- **完成**：1.开始跟练3D平台跳跃游戏T_AdventureBoy，完成：角色搭建、敌人AI移动、跳跃击败敌人逻辑；2.算法题：二叉搜索树中第K小的元素；3.网络基础题：15道
