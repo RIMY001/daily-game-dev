@@ -335,3 +335,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-03
 - **完成**：1.开始跟练3D平台跳跃游戏T_AdventureBoy，完成：角色搭建、敌人AI移动、跳跃击败敌人逻辑；2.算法题：二叉搜索树中第K小的元素；3.网络基础题：15道
+
+### 2026-12-04
+- **完成**：1.T_AdventureBoy：战斗动画、金币系统、星星收集、UI显示、弹簧陷阱重生
