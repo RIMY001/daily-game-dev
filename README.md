@@ -340,4 +340,7 @@ This is a growing project,include my learning track.
 - **完成**：1.T_AdventureBoy：战斗动画、金币系统、星星收集、UI显示、弹簧陷阱重生
 
 ### 2026-12-05
-- **完成**：1.T_AdventureBoy：玩家血量、死亡系统，敌人追击，关卡简单搭建；
+- **完成**：1.T_AdventureBoy：玩家血量、死亡系统，敌人追击，关卡简单搭建；2.网络基础题：10道
+
+### 2026-12-06
+- **完成**：1.T_AdventureBoy：主菜单、音频；2.网络基础题：10道；
