@@ -347,3 +347,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-07
 - **完成**：1.了解GAS基础概念，了解冷却延迟和GE移除难题；2.网络基础题：5道
+
+### 2026-12-08
+- **完成**：1.T_MultiplayerShooter项目预习与准备；
