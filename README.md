@@ -352,4 +352,4 @@ This is a growing project,include my learning track.
 - **完成**：1.T_MultiplayerShooter项目知识预习与准备；2.计算机网络课程：运输层；3.网络基础题：30道；
 
 ### 2026-12-09
-- **完成**：1.T_MultiplayerShooter课程介绍以及创建多人游戏插件50%部分；
+- **完成**：1.T_MultiplayerShooter课程介绍以及创建多人游戏插件50%部分；2.计算机网络课程：应用层50%；3.网络基础题：20道
