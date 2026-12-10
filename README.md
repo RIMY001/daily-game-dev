@@ -353,3 +353,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-09
 - **完成**：1.T_MultiplayerShooter课程介绍以及创建多人游戏插件50%部分；2.计算机网络课程：应用层50%；3.网络基础题：20道
+
+### 2026-12-10
+- **完成**：1.T_MultiplayerShooter课程多人会话插件；2.计算机网络课程：DNS、FTP、电子邮件；3.网络基础题：15道；
