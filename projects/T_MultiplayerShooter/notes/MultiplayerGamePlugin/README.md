@@ -376,73 +376,538 @@ Steam Regions即Steam的区域服务器节点，Steam会根据玩家的地理位
 2. **优化匹配质量**：同区域玩家网络环境更接近，游戏体验更稳定。
 3. 开发中无需手动指定区域，Steam SDK会自动根据玩家IP选择最优节点；会话搜索时也会优先返回同区域的房间。
 
-## 02.11 加入会话（Joining the Session）
+# UE5 C++多人游戏学习笔记（02.12 ~ 02.25）
 
-玩家选中某个搜索结果后，就可以发起加入会话的请求，流程同样是「异步请求+委托回调」。
+## 整体架构总览：三层委托传递体系
 
-### 完整加入流程
+本阶段的核心设计是**「分层解耦+委托向上传递」**，将多人会话逻辑拆分为三个层级，每一层只和相邻层交互，通过委托完成异步事件的通知，彻底隔离UI与底层平台SDK。
 
-#### 1. 绑定加入完成的委托
+| 层级 | 所属类 | 核心职责 | 委托角色 |
+| --- | --- | --- | --- |
+| 底层平台层 | `IOnlineSession`（OSS原生接口） | 直接和Steam/EOS等平台交互，执行创建/查找/加入会话的异步操作 | 提供原生委托，异步操作完成后触发 |
+| 业务封装层 | `UMultiplayerSessionsSubsystem`（自定义游戏实例子系统） | 封装OSS底层逻辑，统一管理会话生命周期，对外提供简洁接口 | 1. 向内：绑定OSS原生委托，接收底层结果   2. 向外：定义自定义委托，向UI层广播结果 |
+| UI表现层 | `UMenuWidget`（菜单控件类） | 处理按钮交互、UI状态更新、关卡跳转 | 绑定子系统的自定义委托，接收业务结果并更新UI |
 
+---
+
+## 02.12 创建插件（Creating a Plugin）
+
+### 插件的作用
+
+将多人会话功能封装为独立插件，实现**模块化复用**：可以直接挂载到任意UE项目中，无需重复编写代码，和游戏主逻辑完全解耦。
+
+### 插件核心配置
+
+1. **模块依赖配置（插件.Build.cs）**
+必须添加在线子系统相关依赖，插件才能访问OSS接口：
 ```
-FDelegateHandle JoinSessionCompleteHandle;
-void OnJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result);
-
-// 绑定逻辑
-FOnJoinSessionCompleteDelegate JoinDelegate;
-JoinDelegate.BindUObject(this, &UYourClass::OnJoinSessionComplete);
-JoinSessionCompleteHandle = SessionInterface->AddOnJoinSessionCompleteDelegate_Handle(JoinDelegate);
-```
-
-#### 2. 发起加入请求
-
-传入选中的搜索结果：
-
-```
-// SearchResult是从搜索结果里拿到的单个房间
-bool bStarted = SessionInterface->JoinSession(0, NAME_GameSession, SearchResult);
-```
-
-#### 3. 回调中处理连接
-
-加入成功后，需要获取连接字符串，让客户端旅行到服务器地图：
-
-```
-void UYourClass::OnJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result)
+PublicDependencyModuleNames.AddRange(new string[]
 {
-    // 清理委托
-    if (SessionInterface.IsValid())
-    {
-        SessionInterface->ClearOnJoinSessionCompleteDelegate_Handle(JoinSessionCompleteHandle);
-    }
+    "Core",
+    "CoreUObject",
+    "Engine",
+    "OnlineSubsystem",
+    "OnlineSubsystemSteam",
+    "UMG"
+});
+```
+2. **插件描述文件（.uplugin）**
+声明模块类型为Runtime，指定加载阶段，确保游戏启动时自动加载插件模块。
 
-    if (Result == EOnJoinSessionCompleteResult::Success)
+### 关键设计原则
+
+插件只负责**多人会话的通用逻辑**，不包含任何游戏特定的业务代码；游戏项目通过调用插件提供的子系统接口来使用多人功能。
+
+---
+
+## 02.13 自定义子系统（Creating our Own Subsystem）
+
+### 为什么选择UGameInstanceSubsystem
+
+自定义子系统继承自`UGameInstanceSubsystem`，而非直接写在GameInstance里，原因如下：
+
+1. **生命周期匹配**：和GameInstance生命周期完全一致，游戏全程存在，跨关卡不销毁，适合管理全局的会话状态。
+2. **模块化**：一个GameInstance可以挂载多个子系统，每个子系统负责单一功能（会话、存档、用户等），代码更清晰。
+3. **自动初始化**：引擎自动创建和销毁，无需手动管理实例，通过`GetSubsystem<>()`即可获取。
+
+### 子系统核心成员
+
+```
+class UMultiplayerSessionsSubsystem : public UGameInstanceSubsystem
+{
+    GENERATED_BODY()
+
+public:
+    // 子系统初始化，引擎自动调用
+    virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+    // 子系统销毁，引擎自动调用
+    virtual void Deinitialize() override;
+
+private:
+    // 缓存会话接口指针，全局唯一，避免重复获取
+    IOnlineSessionPtr SessionInterface;
+};
+```
+
+### 初始化逻辑
+
+在`Initialize`函数中完成OSS接口的获取，这是子系统所有操作的基础：
+
+```
+void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+    Super::Initialize(Collection);
+    
+    // 获取全局在线子系统
+    IOnlineSubsystem* OnlineSubsystem = IOnlineSubsystem::Get();
+    if (OnlineSubsystem)
     {
-        // 获取平台专用的连接字符串
-        FString ConnectString;
-        if (SessionInterface->GetResolvedConnectString(NAME_GameSession, ConnectString))
-        {
-            // 让本地玩家控制器旅行到服务器
-            APlayerController* PlayerController = GetWorld()->GetFirstPlayerController();
-            if (PlayerController)
-            {
-                PlayerController->ClientTravel(ConnectString, TRAVEL_Absolute);
-            }
-        }
-    }
-    else
-    {
-        // 加入失败，处理错误
-        UE_LOG(LogTemp, Warning, TEXT("加入会话失败"));
+        // 获取会话接口并缓存，后续所有会话操作都用这个指针
+        SessionInterface = OnlineSubsystem->GetSessionInterface();
     }
 }
 ```
 
-### 核心说明
-
-- `GetResolvedConnectString`会根据平台自动生成正确的连接地址（Steam下是Steam网络的连接串，不是普通IP）。
-- `ClientTravel`是客户端切换地图、连接服务器的标准方式，和服务器端的`ServerTravel`对应。
-- 加入成功后，客户端会自动加载服务器的地图，完成整个多人连接流程。
+> 
+> 核心意义：把OSS接口的获取、缓存都封装在子系统内部，上层UI完全感知不到底层平台的存在。
 
 ---
 
+## 02.14 会话接口委托（Session Interface Delegates）
+
+### 核心概念回顾
+
+OSS的所有会话操作都是**异步非阻塞**的：调用函数只是向平台发送请求，结果通过委托回调返回。`IOnlineSession`接口预定义了一系列原生委托，对应不同的操作结果。
+
+### 常用原生委托类型
+
+| 原生委托名 | 触发时机 | 回调参数 |
+| --- | --- | --- |
+| `FOnCreateSessionComplete` | 会话创建完成 | 会话名、是否成功 |
+| `FOnFindSessionsComplete` | 会话搜索完成 | 是否成功 |
+| `FOnJoinSessionComplete` | 会话加入完成 | 会话名、加入结果枚举 |
+| `FOnDestroySessionComplete` | 会话销毁完成 | 会话名、是否成功 |
+
+### 子系统内部的委托绑定
+
+子系统在初始化时，就把自己的内部回调函数，和OSS的原生委托绑定在一起。**绑定操作只做一次**，伴随子系统整个生命周期。
+
+#### 1. 头文件声明：内部回调函数 + 委托句柄
+
+```
+private:
+    /** 内部回调：会话创建完成 */
+    void OnCreateSessionComplete(FName SessionName, bool bWasSuccessful);
+    /** 委托句柄：用于解绑，必须保存 */
+    FDelegateHandle CreateSessionCompleteHandle;
+```
+
+#### 2. 初始化时完成绑定
+
+```
+void UMultiplayerSessionsSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+    Super::Initialize(Collection);
+    // ... 省略获取SessionInterface代码
+    
+    if (SessionInterface.IsValid())
+    {
+        // 绑定委托：当OSS创建会话完成时，调用我们的OnCreateSessionComplete
+        CreateSessionCompleteHandle = SessionInterface->AddOnCreateSessionCompleteDelegate_Handle(
+            FOnCreateSessionCompleteDelegate::CreateUObject(this, &ThisClass::OnCreateSessionComplete)
+        );
+    }
+}
+```
+
+#### 3. 子系统销毁时解绑
+
+```
+void UMultiplayerSessionsSubsystem::Deinitialize()
+{
+    if (SessionInterface.IsValid())
+    {
+        // 用句柄精准解绑，避免内存泄漏和悬垂回调
+        SessionInterface->ClearOnCreateSessionCompleteDelegate_Handle(CreateSessionCompleteHandle);
+    }
+    
+    Super::Deinitialize();
+}
+```
+
+### 关键注意点
+
+- **必须用DelegateHandle管理绑定**：如果不用句柄，无法精准解绑，重复调用会导致一个事件触发多次回调。
+- **解绑时机必须对应绑定时机**：子系统初始化时绑定，销毁时解绑，生命周期严格匹配。
+
+---
+
+## 02.15 ~ 02.16 菜单类与子系统访问
+
+### 菜单类的基础结构
+
+菜单类继承自`UUserWidget`，是主菜单UI的逻辑载体，负责按钮交互、状态展示、关卡跳转。
+
+```
+class UMenuWidget : public UUserWidget
+{
+    GENERATED_BODY()
+
+protected:
+    // Widget创建完成、加入视口时调用
+    virtual void NativeConstruct() override;
+    // Widget销毁、移除视口时调用
+    virtual void NativeDestruct() override;
+
+private:
+    // 缓存多人会话子系统指针
+    UMultiplayerSessionsSubsystem* MultiplayerSessionsSubsystem;
+    
+    // 按钮绑定
+    UButton* HostButton;
+    UButton* JoinButton;
+    UButton* QuitButton;
+};
+```
+
+### 获取自定义子系统
+
+在`NativeConstruct`中获取子系统，这是UI层和业务层建立连接的入口：
+
+```
+void UMenuWidget::NativeConstruct()
+{
+    Super::NativeConstruct();
+    
+    // 从GameInstance中获取我们的自定义子系统
+    if (UGameInstance* GameInstance = GetGameInstance())
+    {
+        MultiplayerSessionsSubsystem = GameInstance->GetSubsystem<UMultiplayerSessionsSubsystem>();
+    }
+    
+    // 绑定按钮点击事件
+    if (HostButton)
+    {
+        HostButton->OnClicked.AddDynamic(this, &ThisClass::OnHostButtonClicked);
+    }
+}
+```
+
+### 按钮回调的职责
+
+UI层的按钮点击回调**只做一件事**：调用子系统的对应接口，不写任何底层会话逻辑。
+
+```
+void UMenuWidget::OnHostButtonClicked()
+{
+    if (MultiplayerSessionsSubsystem)
+    {
+        // 禁用按钮，防止重复点击
+        HostButton->SetIsEnabled(false);
+        JoinButton->SetIsEnabled(false);
+        
+        // 调用子系统的创建会话接口
+        MultiplayerSessionsSubsystem->CreateSession(4, FString("FreeForAll"));
+    }
+}
+```
+
+> 
+> 设计思想：UI层只负责「发指令」和「收结果」，中间的业务逻辑全部交给子系统，职责单一。
+
+---
+
+## 02.18 ~ 02.19 创建会话：完整委托链路
+
+这是最核心的流程，完整走通「UI按钮 → 子系统 → OSS底层 → 子系统回调 → UI回调」的两层委托传递。
+
+### 第一步：子系统定义对外委托
+
+子系统不能把OSS的原生委托直接暴露给UI，而是定义自己的**动态多播委托**，供UI层绑定。
+
+#### 子系统头文件：声明对外委托
+
+```
+// 动态多播委托：创建会话完成，参数为是否成功
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnCreateSessionCompleted, bool, bWasSuccessful);
+
+class UMultiplayerSessionsSubsystem : public UGameInstanceSubsystem
+{
+    GENERATED_BODY()
+
+public:
+    // 对外广播的委托，UI层绑定这个
+    FOnCreateSessionCompleted OnCreateSessionCompleted;
+    
+    // 对外提供的创建会话接口
+    void CreateSession(int32 NumPlayers, FString MatchType);
+};
+```
+
+### 第二步：子系统实现CreateSession接口
+
+```
+void UMultiplayerSessionsSubsystem::CreateSession(int32 NumPlayers, FString MatchType)
+{
+    if (!SessionInterface.IsValid()) return;
+
+    // 1. 配置会话设置
+    TSharedRef<FOnlineSessionSettings> SessionSettings = MakeShared<FOnlineSessionSettings>();
+    SessionSettings->NumPublicConnections = NumPlayers;
+    SessionSettings->bShouldAdvertise = true;
+    SessionSettings->bUsesPresence = true;
+    SessionSettings->bAllowJoinInProgress = true;
+    SessionSettings->bIsLANMatch = false;
+    
+    // 设置自定义游戏模式属性
+    SessionSettings->Set(FName("MatchType"), MatchType, EOnlineDataAdvertisementType::ViaOnlineService);
+
+    // 2. 调用OSS原生接口，发起创建请求
+    SessionInterface->CreateSession(0, NAME_GameSession, SessionSettings);
+}
+```
+
+### 第三步：子系统内部回调（第一层委托回调）
+
+OSS创建完成后，触发子系统的内部回调函数。这里做三件事：处理结果、清理状态、广播对外委托。
+
+```
+void UMultiplayerSessionsSubsystem::OnCreateSessionComplete(FName SessionName, bool bWasSuccessful)
+{
+    if (bWasSuccessful)
+    {
+        // 创建成功：服务器跳转到大厅关卡
+        if (UWorld* World = GetWorld())
+        {
+            World->ServerTravel(LobbyPath + "?listen");
+        }
+    }
+    
+    // 广播对外委托，通知所有绑定的UI
+    OnCreateSessionCompleted.Broadcast(bWasSuccessful);
+}
+```
+
+### 第四步：菜单类绑定子系统委托（第二层委托绑定）
+
+UI层在Widget激活时，绑定子系统的对外委托；失活时解绑。
+
+#### 头文件声明UI层回调
+
+```
+protected:
+    // 创建会话完成的UI回调
+    UFUNCTION()
+    void OnCreateSessionCompleted(bool bWasSuccessful);
+```
+
+#### 绑定时机：NativeConstruct
+
+```
+void UMenuWidget::NativeConstruct()
+{
+    Super::NativeConstruct();
+    // ... 省略获取子系统代码
+    
+    if (MultiplayerSessionsSubsystem)
+    {
+        // 绑定子系统的对外委托
+        MultiplayerSessionsSubsystem->OnCreateSessionCompleted.AddDynamic(this, &ThisClass::OnCreateSessionCompleted);
+    }
+}
+```
+
+#### 解绑时机：NativeDestruct
+
+```
+void UMenuWidget::NativeDestruct()
+{
+    if (MultiplayerSessionsSubsystem)
+    {
+        // 移除委托绑定，防止Widget销毁后回调触发崩溃
+        MultiplayerSessionsSubsystem->OnCreateSessionCompleted.RemoveDynamic(this, &ThisClass::OnCreateSessionCompleted);
+    }
+    
+    Super::NativeDestruct();
+}
+```
+
+### 第五步：UI层回调处理
+
+```
+void UMenuWidget::OnCreateSessionCompleted(bool bWasSuccessful)
+{
+    if (bWasSuccessful)
+    {
+        // 创建成功：可以播放加载动画、隐藏菜单
+        RemoveFromParent();
+    }
+    else
+    {
+        // 创建失败：恢复按钮可用，提示玩家
+        HostButton->SetIsEnabled(true);
+        JoinButton->SetIsEnabled(true);
+        // 可添加错误提示文本
+    }
+}
+```
+
+### 完整调用时序图
+
+```
+玩家点击Host按钮
+    ↓
+MenuWidget::OnHostButtonClicked()
+    ↓ 调用子系统接口
+MultiplayerSessionsSubsystem::CreateSession()
+    ↓ 调用OSS原生接口
+IOnlineSession::CreateSession()
+    ↓ 平台异步处理（Steam后台创建房间）
+    ↓ 处理完成，触发原生委托
+MultiplayerSessionsSubsystem::OnCreateSessionComplete()  ← 第一层回调
+    ↓ 广播自定义委托
+MenuWidget::OnCreateSessionCompleted()  ← 第二层回调
+    ↓ 更新UI/跳转关卡
+```
+
+---
+
+## 02.20 ~ 02.22 查找与加入会话：委托扩展
+
+查找和加入会话的委托传递逻辑，和创建会话完全一致，只是对应不同的原生委托和自定义委托。
+
+### 查找会话的委托链路
+
+1. **OSS原生委托**：`FOnFindSessionsComplete`
+2. **子系统内部回调**：`OnFindSessionsComplete`，处理搜索结果
+3. **子系统对外委托**：`FOnFindSessionsCompleted`，参数为搜索结果数组+是否成功
+4. **UI层回调**：接收结果，更新房间列表UI
+
+### 加入会话的委托链路
+
+1. **OSS原生委托**：`FOnJoinSessionComplete`
+2. **子系统内部回调**：`OnJoinSessionComplete`，获取连接字符串，执行ClientTravel
+3. **子系统对外委托**：`FOnJoinSessionCompleted`，参数为加入结果枚举
+4. **UI层回调**：处理成功/失败状态
+
+### 加入会话的核心内部逻辑
+
+子系统内部加入完成回调中，必须通过`GetResolvedConnectString`获取平台专用连接地址，再让客户端跳转：
+
+```
+void UMultiplayerSessionsSubsystem::OnJoinSessionComplete(FName SessionName, EOnJoinSessionCompleteResult::Type Result)
+{
+    if (Result == EOnJoinSessionCompleteResult::Success)
+    {
+        FString ConnectString;
+        // 获取平台解析后的连接字符串（Steam下不是普通IP）
+        if (SessionInterface->GetResolvedConnectString(NAME_GameSession, ConnectString))
+        {
+            if (APlayerController* PlayerController = GetWorld()->GetFirstPlayerController())
+            {
+                // 客户端旅行到服务器
+                PlayerController->ClientTravel(ConnectString, TRAVEL_Absolute);
+            }
+        }
+    }
+    
+    // 广播对外委托
+    OnJoinSessionCompleted.Broadcast(Result);
+}
+```
+
+---
+
+## 02.23 追踪进入玩家（Tracking Incoming Players）
+
+### 职责归属
+
+玩家进入/退出的追踪，**必须在服务器端的GameMode中完成**，遵循服务器权威原则。
+
+### 实现方式
+
+1. 重写`AGameMode::PostLogin`：玩家加入时调用，玩家数+1
+2. 重写`AGameMode::Logout`：玩家退出时调用，玩家数-1
+3. 玩家数量变化时，通过GameState同步给所有客户端
+
+```
+void ALobbyGameMode::PostLogin(APlayerController* NewPlayer)
+{
+    Super::PostLogin(NewPlayer);
+    
+    // 获取当前玩家数量
+    int32 PlayerCount = GameState.Get()->PlayerArray.Num();
+    
+    // 达到人数上限可自动开始游戏
+    if (PlayerCount >= MaxPlayers)
+    {
+        // 服务器统一切换关卡
+        ServerTravel("/Game/Maps/GameMap");
+    }
+}
+```
+
+> 
+> 注意：这部分逻辑不属于会话子系统，属于游戏关卡逻辑，和会话系统是解耦的。
+
+---
+
+## 02.24 通往大厅（Path to Lobby）
+
+### 设计目的
+
+把大厅关卡的路径做成可配置的变量，避免硬编码在代码里，让插件使用者可以自由指定自己的大厅关卡。
+
+### 实现方式
+
+在子系统中添加可配置的成员变量，支持在项目设置或蓝图中修改：
+
+```
+UPROPERTY(EditAnywhere, Category = "Multiplayer Sessions")
+FString LobbyPath = "/Game/Maps/Lobby";
+```
+
+创建会话成功后，使用这个变量进行关卡跳转，而不是写死路径：
+
+```
+World->ServerTravel(LobbyPath + "?listen");
+```
+
+---
+
+## 02.25 打磨菜单子系统（Polishing the Menu Subsystem）
+
+### 1. 会话销毁处理
+
+- 新增`DestroySession`接口和对应委托
+- 返回主菜单时自动销毁当前会话，避免残留会话导致无法再次创建
+- 退出游戏时确保会话销毁
+
+### 2. 按钮状态管理
+
+- 发起异步操作后立即禁用按钮，防止玩家重复点击导致多次请求
+- 操作成功/失败后，根据状态恢复按钮可用性
+- 加入Quit按钮，支持退出游戏功能
+
+### 3. 健壮性优化
+
+- 所有接口调用前都做空指针检查
+- 增加错误日志输出，方便调试
+- 处理边界情况：比如搜索结果为空、加入会话超时、网络断开等
+
+---
+
+## 核心知识点总结
+
+### 两层委托的本质区别
+
+| 委托层级 | 定义位置 | 绑定/解绑时机 | 作用 |
+| --- | --- | --- | --- |
+| 底层原生委托 | `IOnlineSession` | 子系统初始化/销毁时 | 接收平台异步操作结果 |
+| 对外自定义委托 | 自定义Subsystem | Widget构造/销毁时 | 向UI层广播业务结果 |
+
+### 委托设计的核心原则
+
+1. **谁绑定，谁解绑**：生命周期严格对应，避免内存泄漏和空指针崩溃。
+2. **向上只传必要信息**：子系统把底层复杂参数处理后，只把UI需要的简单参数（成功/失败、结果码）广播出去。
+3. **解耦是最终目的**：UI层完全不知道Steam、OSS的存在，只和子系统交互，更换平台时UI代码零修改。
