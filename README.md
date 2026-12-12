@@ -356,3 +356,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-10
 - **完成**：1.T_MultiplayerShooter课程多人会话插件；2.计算机网络课程：DNS、FTP、电子邮件；3.网络基础题：15道；
+
+### 2026-12-12
+- **完成**：1.浅读骨骼网格与动画蓝图性能优化；2.计算机网络课程
