@@ -362,3 +362,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-13
 - **完成**：1.T_FPS课程角色创建；
+
+### 2026-12-14
+- **完成**：1.T_FPS课程战斗组件、输入
