@@ -368,3 +368,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-15
 - **完成**：1.T_FPS课程武器
+
+### 2026-12-16
+- **完成**：1.T_FPS课程第二章
