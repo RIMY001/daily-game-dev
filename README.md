@@ -374,3 +374,6 @@ This is a growing project,include my learning track.
 
 ### 2026-12-17
 - **完成**：1.T_FPS课程：AnimationData
+
+### 2026-12-19
+- **完成**：1.T_FPS课程：第一人称第三人称瞄准动画；
